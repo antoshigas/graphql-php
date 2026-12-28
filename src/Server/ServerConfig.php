@@ -5,6 +5,7 @@ namespace GraphQL\Server;
 use GraphQL\Error\DebugFlag;
 use GraphQL\Error\InvariantViolation;
 use GraphQL\Executor\ExecutionResult;
+use GraphQL\Executor\Promise\Promise;
 use GraphQL\Executor\Promise\PromiseAdapter;
 use GraphQL\GraphQL;
 use GraphQL\Language\AST\DocumentNode;
@@ -29,6 +30,7 @@ use GraphQL\Validator\Rules\ValidationRule;
  *
  * @phpstan-type PersistedQueryLoader callable(string $queryId, OperationParams $operation): (string|DocumentNode)
  * @phpstan-type RootValueResolver callable(OperationParams $operation, DocumentNode $doc, string $operationType): mixed
+ * @phpstan-type IncrementalExecutor callable(PromiseAdapter $promiseAdapter, Schema $schema, DocumentNode $source, mixed $rootValue, mixed $contextValue, array<string, mixed>|null $variableValues, string|null $operationName, callable|null $fieldResolver, array<ValidationRule>|null $validationRules, RequestOptions $executionOptions): Promise
  * @phpstan-type ValidationRulesOption array<ValidationRule>|null|callable(OperationParams $operation, DocumentNode $doc, string $operationType): array<ValidationRule>
  *
  * @phpstan-import-type ErrorsHandler from ExecutionResult
@@ -89,6 +91,9 @@ class ServerConfig
                 case 'executionOptions':
                     $instance->setExecutionOptions($value);
                     break;
+                case 'experimentalIncrementalExecutor':
+                    $instance->setExperimentalIncrementalExecutor($value);
+                    break;
                 default:
                     throw new InvariantViolation("Unknown server config option: {$key}");
             }
@@ -148,6 +153,13 @@ class ServerConfig
      * @phpstan-var PersistedQueryLoader|null
      */
     protected $persistedQueryLoader;
+
+    /**
+     * @var callable|null
+     *
+     * @phpstan-var IncrementalExecutor|null
+     */
+    protected $experimentalIncrementalExecutor;
 
     /** @api */
     public function setSchema(Schema $schema): self
@@ -303,6 +315,22 @@ class ServerConfig
         return $this;
     }
 
+    /**
+     * Allow `StandardServer::handleRequest()` to deliver the results of `@defer` and `@stream` incrementally (disabled by default).
+     *
+     * The executor receives the same arguments as `GraphQL::promiseToExecute()`.
+     * Its promise must resolve to an `ExecutionResult` or to `ExperimentalIncrementalExecutionResults`.
+     * It is only used for clients that accept incremental delivery, all others receive a single result.
+     *
+     * @phpstan-param IncrementalExecutor|null $incrementalExecutor
+     */
+    public function setExperimentalIncrementalExecutor(?callable $incrementalExecutor): self
+    {
+        $this->experimentalIncrementalExecutor = $incrementalExecutor;
+
+        return $this;
+    }
+
     /** @return mixed|callable */
     public function getContext()
     {
@@ -376,5 +404,11 @@ class ServerConfig
     public function getExecutionOptions(): array
     {
         return $this->executionOptions;
+    }
+
+    /** @phpstan-return IncrementalExecutor|null */
+    public function getExperimentalIncrementalExecutor(): ?callable
+    {
+        return $this->experimentalIncrementalExecutor;
     }
 }

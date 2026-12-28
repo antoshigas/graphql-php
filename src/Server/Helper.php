@@ -7,6 +7,7 @@ use GraphQL\Error\FormattedError;
 use GraphQL\Error\InvariantViolation;
 use GraphQL\Executor\ExecutionResult;
 use GraphQL\Executor\Executor;
+use GraphQL\Executor\ExperimentalIncrementalExecutionResults;
 use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
 use GraphQL\Executor\Promise\Promise;
 use GraphQL\Executor\Promise\PromiseAdapter;
@@ -208,6 +209,31 @@ class Helper
     }
 
     /**
+     * Executes GraphQL operation with the incremental executor of the given server configuration.
+     *
+     * @throws \Exception
+     * @throws InvariantViolation
+     *
+     * @return ExecutionResult|ExperimentalIncrementalExecutionResults
+     */
+    public function executeOperationIncrementally(ServerConfig $config, OperationParams $op)
+    {
+        $execute = $config->getExperimentalIncrementalExecutor();
+        if ($execute === null) {
+            throw new InvariantViolation('An incremental executor is required for incremental delivery');
+        }
+
+        $promiseAdapter = $config->getPromiseAdapter() ?? Executor::getDefaultPromiseAdapter();
+        if (! $promiseAdapter instanceof SyncPromiseAdapter) {
+            throw new InvariantViolation('Incremental delivery is only supported with SyncPromiseAdapter');
+        }
+
+        return $promiseAdapter->wait(
+            $this->promiseToExecuteOperationWith($execute, $promiseAdapter, $config, $op)
+        );
+    }
+
+    /**
      * Executes batched GraphQL operations with shared promise queue (thus, effectively batching deferreds|promises of all queries at once).
      *
      * @param array<OperationParams> $operations
@@ -243,6 +269,22 @@ class Helper
      * @throws InvariantViolation
      */
     protected function promiseToExecuteOperation(
+        PromiseAdapter $promiseAdapter,
+        ServerConfig $config,
+        OperationParams $op,
+        bool $isBatch = false
+    ): Promise {
+        return $this->promiseToExecuteOperationWith([GraphQL::class, 'promiseToExecute'], $promiseAdapter, $config, $op, $isBatch);
+    }
+
+    /**
+     * @param callable $execute receives the same arguments as `GraphQL::promiseToExecute()`
+     *
+     * @throws \Exception
+     * @throws InvariantViolation
+     */
+    protected function promiseToExecuteOperationWith(
+        callable $execute,
         PromiseAdapter $promiseAdapter,
         ServerConfig $config,
         OperationParams $op,
@@ -289,7 +331,7 @@ class Helper
                 throw new GetMethodSupportsOnlyQueryOperation('GET supports only query operation');
             }
 
-            $result = GraphQL::promiseToExecute(
+            $result = $execute(
                 $promiseAdapter,
                 $config->getSchema(),
                 $doc,
@@ -311,20 +353,87 @@ class Helper
             );
         }
 
-        $applyErrorHandling = static function (ExecutionResult $result) use ($config): ExecutionResult {
-            $result->setErrorsHandler($config->getErrorsHandler());
+        return $result->then(
+            fn ($result) => $result instanceof ExperimentalIncrementalExecutionResults
+                ? $this->formatIncrementalResults($config, $result)
+                : $this->applyErrorHandling($config, $result)
+        );
+    }
 
-            $result->setErrorFormatter(
-                FormattedError::prepareFormatter(
-                    $config->getErrorFormatter(),
-                    $config->getDebugFlag()
-                )
-            );
+    protected function applyErrorHandling(ServerConfig $config, ExecutionResult $result): ExecutionResult
+    {
+        $result->setErrorsHandler($config->getErrorsHandler());
 
-            return $result;
+        $result->setErrorFormatter(
+            FormattedError::prepareFormatter(
+                $config->getErrorFormatter(),
+                $config->getDebugFlag()
+            )
+        );
+
+        return $result;
+    }
+
+    protected function formatIncrementalResults(ServerConfig $config, ExperimentalIncrementalExecutionResults $results): ExperimentalIncrementalExecutionResults
+    {
+        $formatSubsequentResults = function () use ($config, $results): \Generator {
+            foreach ($results->subsequentResults as $payload) {
+                yield $this->formatIncrementalPayload($config, $payload);
+            }
         };
 
-        return $result->then($applyErrorHandling);
+        return new ExperimentalIncrementalExecutionResults(
+            $this->formatIncrementalPayload($config, $results->initialResult),
+            $formatSubsequentResults()
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     *
+     * @return array<string, mixed>
+     */
+    protected function formatIncrementalPayload(ServerConfig $config, array $payload): array
+    {
+        foreach (['incremental', 'completed'] as $key) {
+            foreach ($payload[$key] ?? [] as $index => $entry) {
+                $payload[$key][$index] = $this->formatPayloadErrors($config, $entry);
+            }
+        }
+
+        return $this->formatPayloadErrors($config, $payload);
+    }
+
+    /**
+     * Keeps errors as they are that the executor already formatted, and puts them first.
+     *
+     * @param array<string, mixed> $payload
+     *
+     * @return array<string, mixed>
+     */
+    protected function formatPayloadErrors(ServerConfig $config, array $payload): array
+    {
+        $errors = [];
+        $formattedErrors = [];
+        foreach ($payload['errors'] ?? [] as $error) {
+            if ($error instanceof Error) {
+                $errors[] = $error;
+            } else {
+                $formattedErrors[] = $error;
+            }
+        }
+
+        if ($errors === []) {
+            return $payload;
+        }
+
+        $result = $this->applyErrorHandling($config, new ExecutionResult(null, $errors))->toArray();
+        $payload['errors'] = [...$formattedErrors, ...$result['errors'] ?? []];
+        if ($payload['errors'] === []) {
+            unset($payload['errors']);
+        }
+
+        return $payload;
     }
 
     /**
@@ -432,7 +541,7 @@ class Helper
     /**
      * Send response using standard PHP `header()` and `echo`.
      *
-     * @param Promise|ExecutionResult|array<ExecutionResult> $result
+     * @param Promise|ExecutionResult|array<ExecutionResult>|ExperimentalIncrementalExecutionResults $result
      *
      * @api
      *
@@ -444,9 +553,54 @@ class Helper
             $result->then(function ($actualResult): void {
                 $this->emitResponse($actualResult);
             });
+        } elseif ($result instanceof ExperimentalIncrementalExecutionResults) {
+            $this->emitIncrementalResponse($result);
         } else {
             $this->emitResponse($result);
         }
+    }
+
+    /** @throws \JsonException */
+    protected function emitIncrementalResponse(ExperimentalIncrementalExecutionResults $results): void
+    {
+        $chunks = IncrementalDelivery::encode($results);
+        // Encodes the initial result, so a failure can still lead to a regular error response.
+        $chunks->rewind();
+
+        header('Content-Type: ' . IncrementalDelivery::CONTENT_TYPE);
+        // By default, nginx may hold back a response until it is complete.
+        header('X-Accel-Buffering: no');
+
+        $this->discardOutputBuffers();
+
+        // Allows the executor to clean up when the client disconnects.
+        $previousIgnoreUserAbort = ignore_user_abort(true);
+        try {
+            foreach ($chunks as $chunk) {
+                echo $chunk;
+                flush();
+
+                if (connection_aborted() !== 0) {
+                    return;
+                }
+            }
+        } finally {
+            ignore_user_abort($previousIgnoreUserAbort === 1);
+        }
+    }
+
+    /**
+     * Removes the buffers that would hold back the response, including those that compress it.
+     * Their contents would only be ignored by clients, because they precede the first part.
+     */
+    protected function discardOutputBuffers(): void
+    {
+        while ((ob_get_status()['flags'] ?? 0) & PHP_OUTPUT_HANDLER_REMOVABLE) {
+            ob_end_clean();
+        }
+
+        // A discarded buffer may already have announced that it compresses the response.
+        header_remove('Content-Encoding');
     }
 
     /**
