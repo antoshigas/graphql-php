@@ -4,6 +4,9 @@ namespace GraphQL\Server;
 
 use GraphQL\Error\InvariantViolation;
 use GraphQL\Executor\ExecutionResult;
+use GraphQL\Executor\Executor;
+use GraphQL\Executor\ExperimentalIncrementalExecutionResults;
+use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
 use GraphQL\Executor\Promise\Promise;
 use GraphQL\Utils\Utils;
 use Psr\Http\Message\RequestInterface;
@@ -79,8 +82,35 @@ class StandardServer
      */
     public function handleRequest($parsedBody = null): void
     {
-        $result = $this->executeRequest($parsedBody);
+        $result = $this->config->getExperimentalIncrementalExecutor() === null
+            ? $this->executeRequest($parsedBody)
+            : $this->executeNegotiatedRequest($parsedBody);
         $this->helper->sendResponse($result);
+    }
+
+    /**
+     * Uses the incremental executor instead of `executeRequest()` if the client accepts incremental delivery and the promise adapter allows it.
+     *
+     * @param OperationParams|array<OperationParams>|null $parsedBody
+     *
+     * @throws \Exception
+     * @throws InvariantViolation
+     * @throws RequestError
+     *
+     * @return ExecutionResult|array<int, ExecutionResult>|ExperimentalIncrementalExecutionResults|Promise
+     */
+    protected function executeNegotiatedRequest($parsedBody)
+    {
+        header('Vary: Accept', false);
+        $parsedBody ??= $this->helper->parseHttpRequest();
+
+        $canDeliverIncrementally = $parsedBody instanceof OperationParams
+            && IncrementalDelivery::isAcceptedBy($_SERVER['HTTP_ACCEPT'] ?? '')
+            && ($this->config->getPromiseAdapter() ?? Executor::getDefaultPromiseAdapter()) instanceof SyncPromiseAdapter;
+
+        return $canDeliverIncrementally
+            ? $this->helper->executeOperationIncrementally($this->config, $parsedBody)
+            : $this->executeRequest($parsedBody);
     }
 
     /**

@@ -6,6 +6,7 @@ use GraphQL\Error\DebugFlag;
 use GraphQL\Error\InvariantViolation;
 use GraphQL\Executor\ExecutionResult;
 use GraphQL\Executor\Promise\Adapter\SyncPromiseAdapter;
+use GraphQL\GraphQL;
 use GraphQL\Server\ServerConfig;
 use GraphQL\Type\Definition\ObjectType;
 use GraphQL\Type\Definition\Type;
@@ -37,6 +38,7 @@ final class ServerConfigTest extends TestCase
         self::assertSame(DebugFlag::NONE, $config->getDebugFlag());
         self::assertFalse($config->getQueryBatching());
         self::assertSame([], $config->getExecutionOptions());
+        self::assertNull($config->getExperimentalIncrementalExecutor());
     }
 
     public function testAllowsSettingSchema(): void
@@ -205,6 +207,7 @@ final class ServerConfigTest extends TestCase
             'debugFlag' => DebugFlag::INCLUDE_DEBUG_MESSAGE,
             'queryBatching' => true,
             'executionOptions' => ['maxCoercionErrors' => 1],
+            'experimentalIncrementalExecutor' => [GraphQL::class, 'promiseToExecute'],
         ];
 
         $config = ServerConfig::create($arr);
@@ -220,6 +223,7 @@ final class ServerConfigTest extends TestCase
         self::assertSame(DebugFlag::INCLUDE_DEBUG_MESSAGE, $config->getDebugFlag());
         self::assertTrue($config->getQueryBatching());
         self::assertSame(['maxCoercionErrors' => 1], $config->getExecutionOptions());
+        self::assertSame($arr['experimentalIncrementalExecutor'], $config->getExperimentalIncrementalExecutor());
     }
 
     public function testThrowsOnInvalidArrayKey(): void

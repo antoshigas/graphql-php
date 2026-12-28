@@ -2630,6 +2630,7 @@ Usage example:
 ```php
 @phpstan-type PersistedQueryLoader callable(string $queryId, OperationParams $operation): (string|DocumentNode)
 @phpstan-type RootValueResolver callable(OperationParams $operation, DocumentNode $doc, string $operationType): mixed
+@phpstan-type IncrementalExecutor callable(PromiseAdapter $promiseAdapter, Schema $schema, DocumentNode $source, mixed $rootValue, mixed $contextValue, array<string, mixed>|null $variableValues, string|null $operationName, callable|null $fieldResolver, array<ValidationRule>|null $validationRules, RequestOptions $executionOptions): Promise
 @phpstan-type ValidationRulesOption array<ValidationRule>|null|callable(OperationParams $operation, DocumentNode $doc, string $operationType): array<ValidationRule>
 ```
 
@@ -2840,7 +2841,7 @@ function executeBatch(GraphQL\Server\ServerConfig $config, array $operations)
 /**
  * Send response using standard PHP `header()` and `echo`.
  *
- * @param Promise|ExecutionResult|array<ExecutionResult> $result
+ * @param Promise|ExecutionResult|array<ExecutionResult>|ExperimentalIncrementalExecutionResults $result
  *
  * @api
  *
