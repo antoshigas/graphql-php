@@ -33,6 +33,9 @@ class Directive
 
     public const ONE_OF_NAME = 'oneOf';
 
+    public const DEFER_NAME = 'defer';
+    public const LABEL_ARGUMENT_NAME = 'label';
+
     /**
      * Lazily initialized.
      *
@@ -156,6 +159,34 @@ class Directive
                     'type' => Type::string(),
                     'description' => 'Explains why this element was deprecated, usually also including a suggestion for how to access supported similar data. Formatted using the Markdown syntax, as specified by [CommonMark](https://commonmark.org/).',
                     'defaultValue' => self::DEFAULT_DEPRECATION_REASON,
+                ],
+            ],
+        ]);
+    }
+
+    /**
+     * Experimental and not built-in, add it to the directives of a schema to allow incremental delivery.
+     *
+     * @see https://github.com/graphql/graphql-spec/pull/1110
+     */
+    public static function deferDirective(): Directive
+    {
+        return self::$internalDirectives[self::DEFER_NAME] ??= new self([
+            'name' => self::DEFER_NAME,
+            'description' => 'Directs the executor to defer this fragment when the `if` argument is true or undefined.',
+            'locations' => [
+                DirectiveLocation::FRAGMENT_SPREAD,
+                DirectiveLocation::INLINE_FRAGMENT,
+            ],
+            'args' => [
+                self::IF_ARGUMENT_NAME => [
+                    'type' => Type::nonNull(Type::boolean()),
+                    'description' => 'Deferred when true or undefined.',
+                    'defaultValue' => true,
+                ],
+                self::LABEL_ARGUMENT_NAME => [
+                    'type' => Type::string(),
+                    'description' => 'Unique name',
                 ],
             ],
         ]);

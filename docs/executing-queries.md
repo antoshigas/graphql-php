@@ -155,7 +155,8 @@ $server = new StandardServer($config);
 > Incremental delivery is experimental, it may change in a minor release.
 
 `StandardServer::handleRequest()` can deliver the results of `@defer` and `@stream` in multiple parts of one HTTP response.
-This library does not include an executor for these directives, so you have to configure one:
+You have to configure the executor for these directives.
+For `@defer`, add `Directive::deferDirective()` to the schema and pass a callable that uses the experimental `GraphQL\Executor\Incremental\IncrementalExecutor`:
 
 ```php
 use GraphQL\Server\ServerConfig;

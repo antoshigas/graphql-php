@@ -164,6 +164,32 @@ class SyncPromiseAdapter implements PromiseAdapter
         throw new InvariantViolation('Could not resolve promise.');
     }
 
+    /**
+     * Runs queued tasks one by one until the promise is settled.
+     *
+     * In contrast to wait(), it leaves the remaining tasks in the queue, calls onWait() only when the queue is empty, and neither returns the result nor throws the error of the promise.
+     *
+     * @throws InvariantViolation
+     */
+    public function waitStepwise(Promise $promise): void
+    {
+        $this->beforeWait($promise);
+
+        $syncPromise = $promise->adoptedPromise;
+        assert($syncPromise instanceof SyncPromise);
+
+        $queue = SyncPromiseQueue::queue();
+        while ($syncPromise->state === SyncPromise::PENDING) {
+            if ($queue->isEmpty()) {
+                $this->onWait($promise);
+                continue;
+            }
+
+            $task = $queue->dequeue();
+            $task();
+        }
+    }
+
     /** Execute just before starting to run promise completion. */
     protected function beforeWait(Promise $promise): void {}
 

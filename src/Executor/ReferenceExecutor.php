@@ -273,7 +273,7 @@ class ReferenceExecutor implements ExecutorImplementation
     /**
      * @param mixed $data
      *
-     * @return ExecutionResult|Promise
+     * @return ExecutionResult|ExperimentalIncrementalExecutionResults|Promise
      */
     protected function buildResponse($data)
     {
